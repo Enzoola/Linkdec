@@ -178,7 +178,7 @@ export function scoreJob(
   if (types.includes("part-time") && /part.?time/.test(prefTypeHay)) score += 4;
   if (types.includes("contract") && /contract|freelance/.test(prefTypeHay)) score += 4;
 
-  if (profile.yearsExperience <= 2 && isSeniorTitle(title) && early === false) {
+  if (profile.yearsExperience <= 2 && isSeniorTitle(title)) {
     score -= 24;
     reasons.push("Senior title — check the experience needed");
   } else if (profile.yearsExperience <= 2 && early) {

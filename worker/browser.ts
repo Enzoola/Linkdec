@@ -149,7 +149,7 @@ async function humanCheck(page: Page): Promise<boolean> {
     if (box && box.width >= 40 && box.height >= 30) return true;
   }
   const text = await bodyText(page);
-  return /just making sure you.{0,3}re human|complete the security check|verify (that )?you are human|unusual traffic|are you a robot/i.test(
+  return /just making sure you.{0,3}re human|complete the security check|verify (that )?you are human|verif(y|ies|ying) (that )?you are not a bot|performing security verification|unusual traffic|are you a robot|checking your browser/i.test(
     text,
   );
 }
@@ -217,7 +217,7 @@ async function firstApplyHref(page: Page): Promise<string | null> {
     const current = new URL(location.href);
     const currentHost = current.hostname.replace(/^www\./, "");
     const listingHost = /(^|\.)(jobicy\.com|remotive\.com|arbeitnow\.com|remoteok\.com)$/i.test(currentHost);
-    const signal = /apply|application|original (job|posting|listing)|view original|company (site|website)|employer (site|website)/i;
+    const signal = /apply|application|original (job|posting|listing)|view original/i;
     const social = /(linkedin|indeed|glassdoor|ziprecruiter|facebook|twitter)\./i;
     const bad = /privacy|terms|cookie|safety|guidance|blog|login|sign in|signin|create account|share/i;
     const candidates: { href: string; score: number; text: string }[] = [];
@@ -233,6 +233,8 @@ async function firstApplyHref(page: Page): Promise<string | null> {
       const samePage = href.split("#")[0] === location.href.split("#")[0];
       if (samePage) continue;
       if (social.test(hrefHost) || bad.test(text)) continue;
+      if (/job-?copilot/i.test(href) || /job-?copilot/i.test(text)) continue;
+      if (/^(company|employer) (site|website)$/i.test(text)) continue;
       if (!signal.test(text) && !/\/apply(\/|$|\?)/i.test(new URL(href).pathname)) continue;
       let score = 0;
       if (/^apply( now| for this (job|position|role))?$/i.test(text)) score += 10;
@@ -284,6 +286,33 @@ async function resolveApplyPage(startPage: Page, job: AgentJob): Promise<Resolve
 
     if (await hasForm(page)) return { page, status: "ok" };
 
+    // Many job boards open the employer's application page from a JavaScript
+    // button in a new tab. Try that button before following plain links, since
+    // board pages also link to the company home page and to partner ads.
+    const button = page
+      .getByRole("button", {
+        name: /^(apply( now| for (this )?(job|position|role))?|start (your )?application|apply online|continue to application)$/i,
+      })
+      .first();
+    if ((await button.count()) && (await button.isVisible().catch(() => false))) {
+      const before = page.url();
+      const popupPromise = page.waitForEvent("popup", { timeout: 8000 }).catch(() => null);
+      const navPromise = page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 8000 }).catch(() => null);
+      await button.click({ timeout: 5000 }).catch(() => undefined);
+      const popup = await popupPromise;
+      if (popup) {
+        page = popup;
+        await page.waitForLoadState("domcontentloaded").catch(() => undefined);
+        await waitAfterAction(page, 1800);
+        await dismissCookies(page);
+        continue;
+      }
+      await navPromise;
+      await waitAfterAction(page, 1800);
+      await dismissCookies(page);
+      if ((await humanCheck(page)) || (await hasForm(page)) || page.url() !== before) continue;
+    }
+
     const href = await firstApplyHref(page);
     if (href) {
       if (isBlockedRequestUrl(href)) {
@@ -295,23 +324,6 @@ async function resolveApplyPage(startPage: Page, job: AgentJob): Promise<Resolve
         return { page, status: "error", note: `Could not follow the application link: ${href.slice(0, 120)}` };
       }
       await waitAfterAction(page, 2000);
-      await dismissCookies(page);
-      continue;
-    }
-
-    const button = page.getByRole("button", { name: /^(apply( now| for this job)?|start application|apply online|continue to application)$/i }).first();
-    if ((await button.count()) && (await button.isVisible().catch(() => false))) {
-      const popupPromise = page.waitForEvent("popup", { timeout: 8000 }).catch(() => null);
-      const navPromise = page.waitForNavigation({ waitUntil: "domcontentloaded", timeout: 8000 }).catch(() => null);
-      await button.click({ timeout: 5000 }).catch(() => undefined);
-      const popup = await popupPromise;
-      if (popup) {
-        page = popup;
-        await page.waitForLoadState("domcontentloaded").catch(() => undefined);
-      } else {
-        await navPromise;
-      }
-      await waitAfterAction(page, 1800);
       await dismissCookies(page);
       continue;
     }
