@@ -211,3 +211,121 @@ end $$;
 
 revoke all on function public.save_page(jsonb, jsonb) from public, anon;
 grant execute on function public.save_page(jsonb, jsonb) to authenticated;
+
+-- ================================================================ ApplyPilot
+-- Job-search agent tables. The browser never reads or writes these directly:
+-- the Next.js API routes and the worker use the service-role key, after they
+-- check the signed-in user. RLS is on and no client grants are given.
+
+create table if not exists public.agent_profiles (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  full_name text not null default '' check (char_length(full_name) <= 100),
+  email text not null default '' check (char_length(email) <= 160),
+  phone text not null default '' check (char_length(phone) <= 40),
+  location text not null default '' check (char_length(location) <= 100),
+  country text not null default '' check (char_length(country) <= 80),
+  headline text not null default '' check (char_length(headline) <= 140),
+  summary text not null default '' check (char_length(summary) <= 2000),
+  skills text[] not null default '{}',
+  education text not null default '' check (char_length(education) <= 300),
+  years_experience numeric(4,1) not null default 0 check (years_experience >= 0 and years_experience <= 50),
+  desired_titles text[] not null default '{}',
+  job_types text[] not null default '{full-time,internship,graduate}',
+  work_modes text[] not null default '{remote,hybrid,onsite}',
+  min_score integer not null default 60 check (min_score between 0 and 100),
+  auto_apply boolean not null default false,
+  auto_create_accounts boolean not null default false,
+  auto_submit boolean not null default true,
+  work_authorization text not null default '' check (work_authorization in ('','yes','no','unsure')),
+  needs_sponsorship text not null default '' check (needs_sponsorship in ('','yes','no','unsure')),
+  willing_to_relocate text not null default '' check (willing_to_relocate in ('','yes','no','unsure')),
+  salary_expectation text not null default '' check (char_length(salary_expectation) <= 80),
+  availability text not null default '' check (char_length(availability) <= 80),
+  cover_letter text not null default '' check (char_length(cover_letter) <= 5000),
+  resume_file_name text not null default '',
+  resume_storage_path text not null default '',
+  completed boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+
+create table if not exists public.agent_credentials (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  site text not null check (char_length(site) between 3 and 200),
+  email text not null check (char_length(email) <= 160),
+  password_enc text not null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (user_id, site)
+);
+
+create table if not exists public.agent_jobs (
+  user_id uuid not null references auth.users (id) on delete cascade,
+  id text not null,
+  source text not null,
+  external_id text not null,
+  title text not null default '',
+  company text not null default '',
+  location text not null default '',
+  remote boolean not null default false,
+  job_type text not null default '',
+  url text not null default '',
+  apply_url text not null default '',
+  description text not null default '',
+  tags text[] not null default '{}',
+  salary text not null default '',
+  published_at timestamptz,
+  score integer not null default 0 check (score between 0 and 100),
+  reasons text[] not null default '{}',
+  status text not null default 'matched'
+    check (status in ('matched','queued','applying','applied','needs_action','failed','skipped')),
+  note text not null default '' check (char_length(note) <= 1000),
+  applied_at timestamptz,
+  applying_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  primary key (user_id, id),
+  unique (user_id, source, external_id)
+);
+create index if not exists agent_jobs_user_score_idx on public.agent_jobs (user_id, score desc);
+create index if not exists agent_jobs_user_status_idx on public.agent_jobs (user_id, status);
+
+-- Migration for databases created before crash recovery was added:
+alter table public.agent_jobs add column if not exists applying_at timestamptz;
+
+create table if not exists public.agent_runs (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references auth.users (id) on delete cascade,
+  kind text not null,
+  job_id text,
+  status text not null default 'info',
+  message text not null default '' check (char_length(message) <= 1000),
+  created_at timestamptz not null default now()
+);
+create index if not exists agent_runs_user_time_idx on public.agent_runs (user_id, created_at desc);
+
+create table if not exists public.agent_feed_fetches (
+  source text primary key,
+  fetched_at timestamptz not null default now()
+);
+
+create table if not exists public.agent_worker_status (
+  user_id uuid primary key references auth.users (id) on delete cascade,
+  last_seen timestamptz not null default now()
+);
+
+alter table public.agent_profiles enable row level security;
+alter table public.agent_credentials enable row level security;
+alter table public.agent_jobs enable row level security;
+alter table public.agent_runs enable row level security;
+alter table public.agent_feed_fetches enable row level security;
+alter table public.agent_worker_status enable row level security;
+
+revoke all on public.agent_profiles, public.agent_credentials, public.agent_jobs,
+  public.agent_runs, public.agent_feed_fetches, public.agent_worker_status from public, anon, authenticated;
+
+-- Private bucket for résumés. The API and worker use the service role to upload
+-- and download. No public or client storage policy is created.
+insert into storage.buckets (id, name, public)
+values ('agent-resumes', 'agent-resumes', false)
+on conflict (id) do nothing;
