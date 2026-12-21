@@ -1,22 +1,31 @@
+import Link from "next/link";
+import { agentCloudConfigured } from "@/lib/agent/auth";
 import { LoginForm } from "./LoginForm";
 
-export const metadata = { title: "Log in · Linkdeck" };
+export const metadata = { title: "Log in · ApplyPilot" };
 
-export default function LoginPage() {
-  const configured = !!process.env.NEXT_PUBLIC_SUPABASE_URL && !!process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
+  const { next } = await searchParams;
+  const target = next && /^\/(agent|dashboard)(\/|$)/.test(next) && !next.startsWith("//") ? next : "/agent";
+  const configured = agentCloudConfigured();
   return (
     <main className="card">
+      <Link className="ap-back" href="/">← Back to ApplyPilot</Link>
       <h1>Log in or sign up</h1>
       {configured ? (
         <>
           <p>Enter your email and we will send you a one-time link. New here? That link creates your account.</p>
-          <LoginForm />
+          <LoginForm next={target} />
         </>
       ) : (
-        <p className="note" role="alert">
-          This site is not connected to its database yet. The site owner needs to set NEXT_PUBLIC_SUPABASE_URL and
-          NEXT_PUBLIC_SUPABASE_ANON_KEY in Vercel and redeploy.
-        </p>
+        <>
+          <p className="note" role="status">
+            This copy runs in local mode. Local mode is locked to this computer and needs the local access key from{" "}
+            <code>.data/local-access.key</code> on the server.
+          </p>
+          <p className="ap-small">For a public site, add your Supabase settings so people can sign in.</p>
+          <Link className="b primary big" href="/agent">Open the agent</Link>
+        </>
       )}
     </main>
   );

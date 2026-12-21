@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { createClient } from "@/lib/supabase/client";
 
-export function LoginForm() {
+export function LoginForm({ next = "/agent" }: { next?: string }) {
   const [email, setEmail] = useState("");
   const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
   const [msg, setMsg] = useState("");
@@ -10,22 +10,26 @@ export function LoginForm() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setState("sending");
-    const supabase = createClient();
-    const { error } = await supabase.auth.signInWithOtp({
-      email: email.trim(),
-      options: {
-  emailRedirectTo: "https://linkdec-sooty.vercel.app/auth/callback",
-},
-    });
-    if (error) {
+    try {
+      const supabase = createClient();
+      const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
+      const { error } = await supabase.auth.signInWithOtp({
+        email: email.trim(),
+        options: { emailRedirectTo: redirectTo },
+      });
+      if (error) {
+        setState("error");
+        setMsg(
+          error.status === 429
+            ? "Too many emails sent. Wait a few minutes and try again."
+            : "We could not send the link. Check the address and try again.",
+        );
+      } else {
+        setState("sent");
+      }
+    } catch {
       setState("error");
-      setMsg(
-        error.status === 429
-          ? "Too many emails sent. Wait a few minutes and try again."
-          : "We could not send the link. Check the address and try again.",
-      );
-    } else {
-      setState("sent");
+      setMsg("We could not reach the sign-in service. Check your connection and try again.");
     }
   }
 

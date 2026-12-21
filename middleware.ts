@@ -1,8 +1,8 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-// Keeps the login session fresh. Only runs on pages that use it, never on public bio pages.
-// It must never take the site down: any failure here lets the request through unchanged.
+// Keeps the login session fresh. It must never take the site down: any failure
+// here lets the request through unchanged.
 export async function middleware(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -29,4 +29,4 @@ export async function middleware(request: NextRequest) {
   }
 }
 
-export const config = { matcher: ["/dashboard/:path*", "/login"] };
+export const config = { matcher: ["/dashboard/:path*", "/login", "/agent/:path*"] };
